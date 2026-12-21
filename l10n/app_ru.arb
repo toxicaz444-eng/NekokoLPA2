@@ -317,6 +317,8 @@
   "processing": "Обработка…",
   "analyzingImage": "Анализ изображения…",
   "dropQrHere": "Отпустите изображение, чтобы распознать QR-код",
+  "cardRemovedToast": "SIM-карта извлечена",
+  "cardInsertedToast": "SIM-карта вставлена — читаю профили…",
   "noQrFoundInImage": "На изображении не найден QR-код",
   "invalidAcInImage": "На изображении найден недействительный код активации",
   "invalidAcFormatDetailed": "Неверный формат кода активации. Он должен начинаться с LPA:1$…",

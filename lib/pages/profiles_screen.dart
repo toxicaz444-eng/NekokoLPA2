@@ -76,7 +76,6 @@ import '../widgets/log_console.dart';
 import '../vowifi/vowifi_page.dart';
 import '../vowifi/vowifi_service.dart';
 import '../vowifi/session_owner.dart';
-import 'package:ccid/ccid.dart' show Ccid;
 import 'package:desktop_drop/desktop_drop.dart';
 import '../services/card_presence_watcher.dart';
 import '../utils/zxing_decoder.dart'
@@ -273,7 +272,7 @@ class _ProfilesScreenState extends State<ProfilesScreen>
   final CardPresenceWatcher _cardWatcher = CardPresenceWatcher();
   StreamSubscription<List<CardPresenceChange>>? _cardWatchSub;
   Timer? _cardChangeDebounce;
-  final Set<String> _pendingCardChanges = {};
+  final Map<String, CardPresenceChange> _pendingCardChanges = {};
   bool _isDraggingQr = false;
 
   bool _isBle(Reader? reader) {
@@ -741,11 +740,11 @@ class _ProfilesScreenState extends State<ProfilesScreen>
   void _onCardPresenceChanged(List<CardPresenceChange> changes) {
     if (!mounted) return;
     for (final c in changes) {
-      _pendingCardChanges.add(c.readerName);
+      _pendingCardChanges[c.readerName] = c;
     }
     _cardChangeDebounce?.cancel();
     _cardChangeDebounce = Timer(
-      const Duration(milliseconds: 700),
+      const Duration(milliseconds: 500),
       _applyCardPresenceChanges,
     );
   }
@@ -759,11 +758,48 @@ class _ProfilesScreenState extends State<ProfilesScreen>
       NotificationService().isProcessing.value ||
       !(ModalRoute.of(context)?.isCurrent ?? true);
 
+  /// Shows the reader as empty right away, without talking to the card.
+  Future<void> _markCardRemoved(String id) async {
+    final state = _readerStates.putIfAbsent(id, () => ReaderState());
+    state.profiles = null;
+    state.eid = null;
+    state.info2 = null;
+    state.configuredData = null;
+    state.lastError = null;
+    state.status = ReaderStatus.noCard;
+    state.loading = false;
+    state.isConnecting = false;
+    state.isListingProfiles = false;
+    state.hasBeenLoaded = true;
+    _readerStates.remove('$id:owned');
+    if (_selectedReader?.id == id) {
+      setState(() {
+        _profiles = null;
+        _filteredProfiles = null;
+        _eid = null;
+        _info2 = null;
+        _configuredData = null;
+        _error = null;
+        _isNoCard = true;
+        _status = ReaderStatus.noCard;
+      });
+    } else {
+      setState(() {});
+    }
+    if (_adapter.connectedReader?.id == id) {
+      try {
+        await _adapter.disconnect();
+      } catch (e) {
+        _log.fine('Disconnect after card removal: $e');
+      }
+    }
+  }
+
   Future<void> _applyCardPresenceChanges() async {
     if (!mounted || _pendingCardChanges.isEmpty) return;
-    if (_cardRefreshBlocked) {
-      // An operation or another page (e.g. profile download) is active;
-      // try again shortly so it is never interrupted.
+    // Removal never waits: the card is gone, so nothing can be disturbed and
+    // the screen must stop showing it immediately.
+    if (_isSwitching || ProfilesScreen.isSwitchingGlobal || _voWifiOwnsReader) {
       _cardChangeDebounce?.cancel();
       _cardChangeDebounce = Timer(
         const Duration(seconds: 2),
@@ -771,25 +807,60 @@ class _ProfilesScreenState extends State<ProfilesScreen>
       );
       return;
     }
-    final names = Set<String>.of(_pendingCardChanges);
-    _pendingCardChanges.clear();
-    final ids = names.map((n) => 'ccid:$n').toSet();
-    _log.info('Card inserted/removed in $names; refreshing automatically');
+    final l10n = AppLocalizations.of(context)!;
+    final messenger = ScaffoldMessenger.maybeOf(context);
 
-    setState(() {
-      for (final id in ids) {
-        _readerStates.remove(id);
-        _readerStates.remove('$id:owned');
-      }
-    });
+    final removed = _pendingCardChanges.values
+        .where((c) => c.removed || c.readerRemoved)
+        .toList();
+    for (final c in removed) {
+      _pendingCardChanges.remove(c.readerName);
+      _log.info('Card removed from ${c.readerName}');
+      await _markCardRemoved('ccid:${c.readerName}');
+      if (!mounted) return;
+      messenger?.showSnackBar(SnackBar(
+        content: Text(l10n.cardRemovedToast),
+        duration: const Duration(seconds: 2),
+      ));
+    }
+    if (removed.any((c) => c.readerRemoved)) {
+      await _loadReaders(skipLoading: true, force: true);
+      if (!mounted) return;
+    }
+    if (_pendingCardChanges.isEmpty) return;
+
+    // Insertion or swap: wait until nothing else is using the reader.
+    if (_cardRefreshBlocked) {
+      _cardChangeDebounce?.cancel();
+      _cardChangeDebounce = Timer(
+        const Duration(seconds: 2),
+        _applyCardPresenceChanges,
+      );
+      return;
+    }
+    final inserted = _pendingCardChanges.values.toList();
+    _pendingCardChanges.clear();
+    final ids = inserted.map((c) => 'ccid:${c.readerName}').toSet();
+    _log.info('Card inserted/changed in ${inserted.map((c) => c.readerName)}');
+
+    for (final id in ids) {
+      _readerStates.remove(id);
+      _readerStates.remove('$id:owned');
+    }
+    if (_adapter.connectedReader != null &&
+        ids.contains(_adapter.connectedReader!.id)) {
+      try {
+        await _adapter.disconnect();
+      } catch (_) {}
+    }
     await _loadReaders(skipLoading: true, force: true);
     if (!mounted) return;
 
-    final selected = _selectedReader;
     Reader? target;
+    final selected = _selectedReader;
     if (selected != null && ids.contains(selected.id)) {
       target = selected;
-    } else if (selected == null) {
+    } else if (selected == null || _isNoCard || _profiles == null) {
       for (final r in _readers) {
         if (ids.contains(r.id)) {
           target = r;
@@ -799,15 +870,20 @@ class _ProfilesScreenState extends State<ProfilesScreen>
     }
     if (target == null) return;
 
-    bool present = false;
-    try {
-      final now = await Ccid().cardPresence();
-      final name = target.id.substring('ccid:'.length);
-      present = (now[name] ?? '').isNotEmpty;
-    } catch (_) {}
-    if (!mounted || !present) return;
+    final hasCard = inserted.any(
+      (c) => 'ccid:${c.readerName}' == target!.id && (c.newAtr ?? '').isNotEmpty,
+    );
+    if (!hasCard) return;
 
+    messenger?.showSnackBar(SnackBar(
+      content: Text(l10n.cardInsertedToast),
+      duration: const Duration(seconds: 2),
+    ));
     if (_selectedReader?.id == target.id) {
+      setState(() {
+        _isNoCard = false;
+        _error = null;
+      });
       await _listProfiles(disableRetry: true);
     } else {
       await _selectReader(target);

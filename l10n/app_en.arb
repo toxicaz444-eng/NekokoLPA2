@@ -317,6 +317,8 @@
   "processing": "Processing...",
   "analyzingImage": "Analyzing image...",
   "dropQrHere": "Drop the image to read the QR code",
+  "cardRemovedToast": "SIM card removed",
+  "cardInsertedToast": "SIM card inserted — reading profiles…",
   "@dropQrHere": {
     "description": "Shown over the activation code screen while an image file is dragged over it."
   },
