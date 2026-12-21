@@ -40,6 +40,11 @@ abstract class CcidPlatform extends PlatformInterface {
     throw UnimplementedError('poll() has not been implemented.');
   }
 
+  /// Reader name -> card token (`""` when no card). Desktop PC/SC only.
+  Future<Map<String, String>> cardPresence() {
+    throw UnimplementedError('cardPresence() has not been implemented.');
+  }
+
   Future<String?> transceive(String reader, String capdu) {
     throw UnimplementedError('transceive() has not been implemented.');
   }

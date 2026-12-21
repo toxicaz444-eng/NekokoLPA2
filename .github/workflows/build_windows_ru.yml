@@ -41,6 +41,7 @@ jobs:
           lib/pages/profiles_screen.dart
           lib/pages/notification_history_page.dart
           lib/utils/zxing_decoder.dart
+          lib/services/card_presence_watcher.dart
       - run: flutter build windows --release --dart-define=APP_VARIANT=std --dart-define=GM_PSK_URL=${{ env.GM_PSK_URL }}
       - name: Package
         shell: pwsh

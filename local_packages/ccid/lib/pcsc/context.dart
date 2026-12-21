@@ -70,6 +70,31 @@ class Context {
     }
   }
 
+  /// Current presence of a card in every reader, without touching the cards.
+  ///
+  /// Maps each reader name to `""` when it is empty, or to a token that
+  /// changes whenever a card is inserted or removed (presence bit plus the
+  /// insertion/removal counter Windows keeps in the high word). Bits that
+  /// change merely because a card is opened (in use / exclusive) are ignored.
+  Future<Map<String, String>> cardPresence() async {
+    final readers = await listReaders();
+    if (readers.isEmpty) return {};
+    final Map<String, int> states;
+    try {
+      states = await pcsc.waitForChange(
+        _hContext,
+        Duration.zero,
+        {for (final r in readers) r: SCARD_STATE_UNAWARE},
+      );
+    } on NoReaderException {
+      return {};
+    }
+    return {
+      for (final e in states.entries)
+        e.key: (e.value & SCARD_STATE_PRESENT) != 0 ? 'card:${e.value >> 16}' : '',
+    };
+  }
+
   Future<void> _completeOnState(
     List<String> readers,
     int state,

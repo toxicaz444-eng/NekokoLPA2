@@ -13,6 +13,11 @@ class Ccid {
     return CcidPlatform.instance.connect(reader);
   }
 
+  /// Reader name -> card token (`""` when the reader is empty).
+  Future<Map<String, String>> cardPresence() {
+    return CcidPlatform.instance.cardPresence();
+  }
+
   Future<String> powerCycle(String reader) {
     return CcidPlatform.instance.powerCycle(reader);
   }

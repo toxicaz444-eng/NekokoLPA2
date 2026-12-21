@@ -76,6 +76,11 @@ import '../widgets/log_console.dart';
 import '../vowifi/vowifi_page.dart';
 import '../vowifi/vowifi_service.dart';
 import '../vowifi/session_owner.dart';
+import 'package:ccid/ccid.dart' show Ccid;
+import 'package:desktop_drop/desktop_drop.dart';
+import '../services/card_presence_watcher.dart';
+import '../utils/zxing_decoder.dart'
+    if (dart.library.js_interop) '../utils/zxing_decoder_web.dart';
 
 enum ReaderStatus {
   idle,
@@ -263,6 +268,13 @@ class _ProfilesScreenState extends State<ProfilesScreen>
   Timer? _simChangeDebounce;
   StreamSubscription<String>? _deepLinkSub;
   StreamSubscription? _simChangeSub;
+  // Desktop: watches USB/PC-SC readers so inserting or removing a card
+  // refreshes the screen without pressing Refresh.
+  final CardPresenceWatcher _cardWatcher = CardPresenceWatcher();
+  StreamSubscription<List<CardPresenceChange>>? _cardWatchSub;
+  Timer? _cardChangeDebounce;
+  final Set<String> _pendingCardChanges = {};
+  bool _isDraggingQr = false;
 
   bool _isBle(Reader? reader) {
     return reader?.source is BleAdapter;
@@ -618,6 +630,11 @@ class _ProfilesScreenState extends State<ProfilesScreen>
       }
     });
 
+    if (CardPresenceWatcher.isSupported) {
+      _cardWatchSub = _cardWatcher.changes.listen(_onCardPresenceChanged);
+      _cardWatcher.start();
+    }
+
     // Check initial values
     _onPendingLpaChanged();
     _onPendingSigningUriChanged();
@@ -642,6 +659,9 @@ class _ProfilesScreenState extends State<ProfilesScreen>
     ProfilesScreen.isSwitchingGlobal = false;
     _simChangeDebounce?.cancel();
     _simChangeSub?.cancel();
+    _cardChangeDebounce?.cancel();
+    _cardWatchSub?.cancel();
+    _cardWatcher.dispose();
     BleManager().removeListener(_onBleManagerChanged);
     AppSettings().removeListener(_onSettingsChanged);
     NotificationService().isProcessing.removeListener(_onProcessingChanged);
@@ -716,6 +736,102 @@ class _ProfilesScreenState extends State<ProfilesScreen>
         _onSettingsChanged();
       }
     }());
+  }
+
+  void _onCardPresenceChanged(List<CardPresenceChange> changes) {
+    if (!mounted) return;
+    for (final c in changes) {
+      _pendingCardChanges.add(c.readerName);
+    }
+    _cardChangeDebounce?.cancel();
+    _cardChangeDebounce = Timer(
+      const Duration(milliseconds: 700),
+      _applyCardPresenceChanges,
+    );
+  }
+
+  bool get _cardRefreshBlocked =>
+      _voWifiOwnsReader ||
+      _isSwitching ||
+      ProfilesScreen.isSwitchingGlobal ||
+      _loading ||
+      _isConnecting ||
+      NotificationService().isProcessing.value ||
+      !(ModalRoute.of(context)?.isCurrent ?? true);
+
+  Future<void> _applyCardPresenceChanges() async {
+    if (!mounted || _pendingCardChanges.isEmpty) return;
+    if (_cardRefreshBlocked) {
+      // An operation or another page (e.g. profile download) is active;
+      // try again shortly so it is never interrupted.
+      _cardChangeDebounce?.cancel();
+      _cardChangeDebounce = Timer(
+        const Duration(seconds: 2),
+        _applyCardPresenceChanges,
+      );
+      return;
+    }
+    final names = Set<String>.of(_pendingCardChanges);
+    _pendingCardChanges.clear();
+    final ids = names.map((n) => 'ccid:$n').toSet();
+    _log.info('Card inserted/removed in $names; refreshing automatically');
+
+    setState(() {
+      for (final id in ids) {
+        _readerStates.remove(id);
+        _readerStates.remove('$id:owned');
+      }
+    });
+    await _loadReaders(skipLoading: true, force: true);
+    if (!mounted) return;
+
+    final selected = _selectedReader;
+    Reader? target;
+    if (selected != null && ids.contains(selected.id)) {
+      target = selected;
+    } else if (selected == null) {
+      for (final r in _readers) {
+        if (ids.contains(r.id)) {
+          target = r;
+          break;
+        }
+      }
+    }
+    if (target == null) return;
+
+    bool present = false;
+    try {
+      final now = await Ccid().cardPresence();
+      final name = target.id.substring('ccid:'.length);
+      present = (now[name] ?? '').isNotEmpty;
+    } catch (_) {}
+    if (!mounted || !present) return;
+
+    if (_selectedReader?.id == target.id) {
+      await _listProfiles(disableRetry: true);
+    } else {
+      await _selectReader(target);
+    }
+  }
+
+  Future<void> _onQrDroppedOnHome(List<String> paths) async {
+    if (paths.isEmpty || !mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(SnackBar(content: Text(l10n.analyzingImage)));
+    String? code;
+    for (final p in paths) {
+      code = await decodeQrWithZxing(p);
+      if (code != null) break;
+    }
+    if (!mounted) return;
+    messenger.hideCurrentSnackBar();
+    if (code == null) {
+      messenger.showSnackBar(SnackBar(content: Text(l10n.noQrFoundInImage)));
+      return;
+    }
+    setState(() => _pendingDeepLinkCode = code);
+    _handleDeepLinkDownload();
   }
 
   void _onPendingLpaChanged() {
@@ -5393,7 +5509,17 @@ class _ProfilesScreenState extends State<ProfilesScreen>
           profiles: _profiles,
         );
 
-        return Stack(
+        return DropTarget(
+          enable: !isLocked,
+          onDragEntered: (_) => setState(() => _isDraggingQr = true),
+          onDragExited: (_) => setState(() => _isDraggingQr = false),
+          onDragDone: (detail) {
+            setState(() => _isDraggingQr = false);
+            _onQrDroppedOnHome(
+              detail.files.map((f) => f.path).where((p) => p.isNotEmpty).toList(),
+            );
+          },
+          child: Stack(
           children: [
             Scaffold(
               appBar: PreferredSize(
@@ -5711,7 +5837,34 @@ class _ProfilesScreenState extends State<ProfilesScreen>
                     )
                   : null,
             ),
+            if (_isDraggingQr)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Container(
+                    margin: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primary.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: theme.colorScheme.primary, width: 2),
+                    ),
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.qr_code_2_rounded, size: 72, color: theme.colorScheme.primary),
+                          const SizedBox(height: 12),
+                          Text(
+                            AppLocalizations.of(context)!.dropQrHere,
+                            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: theme.colorScheme.primary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
+        )
         );
       },
     );

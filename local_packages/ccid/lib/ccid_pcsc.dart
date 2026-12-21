@@ -31,6 +31,30 @@ class PcscCcid extends CcidPlatform {
     return await context.listReadersWithAtr();
   }
 
+  // Separate context so polling never runs on the context used for APDUs.
+  Context? _watchContext;
+
+  @override
+  Future<Map<String, String>> cardPresence() async {
+    var ctx = _watchContext;
+    if (ctx == null) {
+      ctx = Context(Scope.user);
+      await ctx.establish();
+      _watchContext = ctx;
+    }
+    try {
+      return await ctx.cardPresence();
+    } catch (e) {
+      // The PC/SC service restarts when the last reader is unplugged on
+      // Windows, invalidating the context; start fresh next time.
+      _watchContext = null;
+      try {
+        await ctx.release();
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
   @override
   Future<CcidCard> connect(String reader) async {
     final card = await context.connect(reader, ShareMode.shared, Protocol.any);
