@@ -77,6 +77,7 @@ class _DownloadProfilePageState extends State<DownloadProfilePage> {
   bool _isFinished = false;
   String? _statusMessage;
   String? _error;
+  bool _isDraggingFile = false;
   StoreMetadataRequest? _metadata;
   ProfileDownloadSession? _session;
   String? _installedIccid;
@@ -1284,12 +1285,56 @@ class _DownloadProfilePageState extends State<DownloadProfilePage> {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
     return DropTarget(
+      onDragEntered: (_) => setState(() => _isDraggingFile = true),
+      onDragExited: (_) => setState(() => _isDraggingFile = false),
       onDragDone: (detail) async {
-        if (detail.files.isNotEmpty) {
-           await _handleImageFile(detail.files.first.path);
+        setState(() => _isDraggingFile = false);
+        final paths = detail.files
+            .map((f) => f.path)
+            .where((p) => p.isNotEmpty)
+            .toList();
+        if (paths.isEmpty) {
+          setState(() => _error = l10n.noQrFoundInImage);
+          return;
         }
+        await _handleImageFile(paths.first);
       },
-      child: SingleChildScrollView(
+      child: Stack(
+        children: [
+          _buildInputBody(context, theme, l10n),
+          if (_isDraggingFile)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Container(
+                  margin: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primary.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(color: theme.colorScheme.primary, width: 2),
+                  ),
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.qr_code_2_rounded, size: 64, color: theme.colorScheme.primary),
+                        const SizedBox(height: 12),
+                        Text(
+                          l10n.dropQrHere,
+                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: theme.colorScheme.primary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInputBody(BuildContext context, ThemeData theme, AppLocalizations l10n) {
+    return SingleChildScrollView(
         physics: const BouncingScrollPhysics(),
         child: Center(
           child: Container(
@@ -1476,8 +1521,7 @@ class _DownloadProfilePageState extends State<DownloadProfilePage> {
             ),
           ),
         ),
-      ),
-    );
+      );
   }
 
   Future<void> _handleImageFile(String path) async {

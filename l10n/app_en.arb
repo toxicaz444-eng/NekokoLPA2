@@ -316,6 +316,10 @@
   "vowifiAutoRenewDue": "Renewal due (<10% remaining)",
   "processing": "Processing...",
   "analyzingImage": "Analyzing image...",
+  "dropQrHere": "Drop the image to read the QR code",
+  "@dropQrHere": {
+    "description": "Shown over the activation code screen while an image file is dragged over it."
+  },
   "noQrFoundInImage": "No QR code found in image",
   "invalidAcInImage": "Invalid activation code found in image",
   "invalidAcFormatDetailed": "Invalid Activation Code format. Must start with LPA:1$...",
