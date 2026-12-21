@@ -39,6 +39,7 @@ import '../widgets/lpa_text_editing_controller.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../services/profile_size_prediction_service.dart';
 import '../utils/error_codes.dart';
+import '../utils/error_explainer.dart';
 import '../plugins/plugin_base.dart';
 import '../plugins/plugin_manager.dart';
 
@@ -721,7 +722,9 @@ class _DownloadProfilePageState extends State<DownloadProfilePage> {
          setState(() {
            _isLoading = false;
            _error = (e is AppException) ? e.toString() : e.toString();
-           if (e is AppException) {
+           if (ErrorExplainer.isRussian(context)) {
+             _error = ErrorExplainer.describe(context, e);
+           } else if (e is AppException) {
               final local = AppLocalizations.of(context)!;
               switch (e.code) {
                  case AppErrorCode.ERROR_BLUETOOTH_TIMEOUT:
@@ -2133,7 +2136,7 @@ class _DownloadProfilePageState extends State<DownloadProfilePage> {
         Navigator.pop(context, true);
       }
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() => _error = ErrorExplainer.describe(context, e));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -2193,7 +2196,7 @@ class _DownloadProfilePageState extends State<DownloadProfilePage> {
           Navigator.pop(context, true);
         }
       } catch (e) {
-        setState(() => _error = e.toString());
+        setState(() => _error = ErrorExplainer.describe(context, e));
       } finally {
         if (mounted) setState(() => _isLoading = false);
       }
@@ -2343,7 +2346,9 @@ class _DownloadProfilePageState extends State<DownloadProfilePage> {
       setState(() {
         _isLoading = false;
         String errMsg = e.toString();
-        if (e is AppException) {
+        if (ErrorExplainer.isRussian(context)) {
+          errMsg = ErrorExplainer.describe(context, e as Object);
+        } else if (e is AppException) {
           final local = AppLocalizations.of(context)!;
           switch (e.code) {
             case AppErrorCode.ERROR_BLUETOOTH_TIMEOUT:

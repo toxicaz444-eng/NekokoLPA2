@@ -6,6 +6,7 @@ import '../services/notification_service.dart';
 import '../services/profile_metadata_service.dart';
 import '../models/asn1/rsp_definitions.g.dart';
 import '../utils/iccid_formatter.dart';
+import '../utils/error_explainer.dart';
 import '../utils/profile_redaction.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common/simple_dialog_container.dart';
@@ -162,7 +163,9 @@ class _NotificationHistoryPageState extends State<NotificationHistoryPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              AppLocalizations.of(context)!.errorWithDetails(e.toString()),
+              ErrorExplainer.isRussian(context)
+                  ? ErrorExplainer.describe(context, e)
+                  : AppLocalizations.of(context)!.errorWithDetails(e.toString()),
             ),
           ),
         );

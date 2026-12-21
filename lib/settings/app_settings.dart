@@ -306,10 +306,20 @@ class AppSettings extends ChangeNotifier {
 
   // Connection
   // lpac's segment size; some modems fail STORE DATA with larger blocks.
-  static const int defaultMss = 120;
+  static const int mobileDefaultMss = 120;
+  // Desktop builds talk to the card through USB CCID / PC/SC readers, which
+  // accept a full short APDU (Lc = 255). Using the maximum halves the number
+  // of STORE DATA commands needed to write a profile, so installs are faster.
+  static const int desktopDefaultMss = 255;
+  static int get defaultMss => (!kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.windows ||
+              defaultTargetPlatform == TargetPlatform.macOS ||
+              defaultTargetPlatform == TargetPlatform.linux))
+      ? desktopDefaultMss
+      : mobileDefaultMss;
   static const int minMss = 60;
-  static const int maxMss = 240;
-  int _mss = defaultMss;
+  static const int maxMss = 255;
+  int _mss = mobileDefaultMss;
   int get mss => _mss;
 
   String? _locale;
@@ -865,7 +875,16 @@ class AppSettings extends ChangeNotifier {
         _prefs?.getBool('notifDeleteWithoutSendingDisable') ?? false;
     _sizeUnit =
         _prefs?.getString('sizeUnit') ?? "settings_item_unit_adaptive_si";
-    _mss = (_prefs?.getInt('mss') ?? defaultMss).clamp(minMss, maxMss);
+    // On desktop, an old saved value equal to the previous mobile default (120)
+    // is treated as "never changed" and upgraded to the faster CCID default.
+    final savedMss = _prefs?.getInt('mss');
+    _mss = ((savedMss == null ||
+                (savedMss == mobileDefaultMss &&
+                    defaultMss == desktopDefaultMss &&
+                    _prefs?.getBool('mss_user_set') != true))
+            ? defaultMss
+            : savedMss)
+        .clamp(minMss, maxMss);
     _developerModeEnabled = _prefs?.getBool('developerModeEnabled') ?? false;
     _showLogConsole = _prefs?.getBool('showLogConsole') ?? false;
     _decodeAsn1 = _prefs?.getBool('decodeAsn1') ?? false;
@@ -1094,6 +1113,7 @@ class AppSettings extends ChangeNotifier {
   Future<void> setMss(int value) async {
     _mss = value;
     await _prefs?.setInt('mss', value);
+    await _prefs?.setBool('mss_user_set', true);
     notifyListeners();
   }
 

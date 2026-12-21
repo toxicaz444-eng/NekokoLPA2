@@ -1,0 +1,63 @@
+name: Build Windows (RU)
+
+# Builds the Russian-patched Windows version in your own fork.
+# Run it from the Actions tab ("Run workflow") or by pushing to master.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master, main]
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: 3.47.2
+  DESKTOP_PACKAGE_ID: ee.nekoko.nlpa2
+  GM_PSK_URL: https://key.9esim.com/psk
+
+jobs:
+  windows:
+    name: Build Windows x64 (RU)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - name: Regenerate translations
+        run: flutter gen-l10n
+      - name: Check translations
+        run: python scripts/check_l10n.py
+      - name: Analyze changed files
+        run: >-
+          dart analyze --no-fatal-warnings
+          lib/utils/error_explainer.dart
+          lib/settings/app_settings.dart
+          lib/pages/download_profile_page.dart
+          lib/pages/profiles_screen.dart
+          lib/pages/notification_history_page.dart
+      - run: flutter build windows --release --dart-define=APP_VARIANT=std --dart-define=GM_PSK_URL=${{ env.GM_PSK_URL }}
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path build\windows\x64\runner\Release\* `
+            -DestinationPath "dist\NekokoLPA2-RU-windows-x64.zip" -Force
+          $version = (Select-String -Path pubspec.yaml -Pattern '^version:\s*(.+)$').Matches[0].Groups[1].Value
+          $name  = ($version -split '\+')[0]
+          $build = ($version -split '\+')[1]
+          if (-not $build) { $build = "0" }
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
+          if (Test-Path $iscc) {
+            & $iscc /DAppVersion=$name /DAppBuildNumber=$build installer\installer.iss
+            Get-ChildItem build\windows\installer\*.exe | Copy-Item -Destination "dist\NekokoLPA2-RU-windows-setup.exe"
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NekokoLPA2-RU-windows
+          path: dist/*

@@ -27,6 +27,7 @@ import '../adapter/telephony/telephony_adapter.dart';
 import '../logic/profile_manager.dart';
 import '../logic/profile_state_transition.dart';
 import '../utils/apdu_exception.dart';
+import '../utils/error_explainer.dart';
 import '../utils/profile_tag_utils.dart';
 import '../utils/profile_redaction.dart';
 import '../services/profile_metadata_service.dart';
@@ -4519,6 +4520,22 @@ class _ProfilesScreenState extends State<ProfilesScreen>
   }
 
   void _showFailureModal(String action, String reason) {
+    if (ErrorExplainer.isRussian(context)) {
+      final explained = ErrorExplainer.explainText(reason);
+      _showPremiumInfoDialog(
+        title: AppLocalizations.of(context)!.failed,
+        message: explained?.title ??
+            AppLocalizations.of(context)!.euiccError(action),
+        details: explained != null
+            ? ErrorExplainer.format(
+                ExplainedError('', explained.reason, explained.advice),
+                reason.replaceFirst('Exception: ', ''),
+              ).trimLeft()
+            : ErrorExplainer.describe(context, reason),
+        isError: true,
+      );
+      return;
+    }
     // Clean up reason
     String cleanReason = reason;
     if (cleanReason.startsWith("Exception: ")) {
